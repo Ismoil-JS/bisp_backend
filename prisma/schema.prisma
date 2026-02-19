@@ -13,10 +13,325 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// User roles in the system.
+enum UserRole {
+  admin
+  tutor
+  learner
+}
 
-   model User {
-     id        Int      @id @default(autoincrement())
-     email     String   @unique
-     name      String?
-     createdAt DateTime @default(now())
-   }
+/// Status of a booking (session).
+enum BookingStatus {
+  pending
+  confirmed
+  completed
+  cancelled
+}
+
+/// Status of a payment.
+enum PaymentStatus {
+  pending
+  completed
+  failed
+}
+
+/// Supported payment methods (mocked in MVP).
+enum PaymentMethod {
+  payme
+  uzcard
+  click
+}
+
+/// All accounts (admins, tutors, learners).
+model User {
+  id                String           @id @default(uuid())
+  email             String           @unique
+  passwordHash      String
+  role              UserRole
+  fullName          String
+  phoneNumber       String?
+  city              String?
+  profilePictureUrl String?
+  status            String           @default("active")
+  emailVerified     Boolean          @default(false)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  learnerProfile    LearnerProfile?
+  tutorProfile      TutorProfile?
+  notifications     Notification[]
+}
+
+/// Learner-specific profile and preferences.
+model LearnerProfile {
+  id                     String               @id @default(uuid())
+  userId                 String               @unique
+  user                   User                 @relation(fields: [userId], references: [id])
+
+  targetBandScore        Float?
+  currentBandScore       Float?
+  primaryFocusModule     String?              // e.g. writing, speaking
+  learningPace           String?              // slow, moderate, fast
+  budgetPerSession       Int?                 // amount in smallest currency unit
+  aiPreferences          Json?
+  totalSessionsCompleted Int                  @default(0)
+  totalAmountSpent       Int                  @default(0) // total in smallest currency unit
+
+  bookings               Booking[]            @relation("LearnerBookings")
+  payments               Payment[]            @relation("LearnerPayments")
+  reviews                Review[]
+  sessionNotes           SessionNote[]
+  aiMatchingHistory      AiMatchingHistory[]
+  callSessions           CallSession[]        @relation("LearnerCallSessions")
+}
+
+/// Tutor-specific profile and teaching information.
+model TutorProfile {
+  id                     String           @id @default(uuid())
+  userId                 String           @unique
+  user                   User             @relation(fields: [userId], references: [id])
+
+  bio                    String?
+  headline               String?
+  yearsOfExperience      Int?
+  ieltsScore             Float?
+  ieltsCertificateUrl    String?
+  verificationStatus     String           @default("pending") // pending/verified/rejected
+  verifiedAt             DateTime?
+
+  teachingModules        String[]         // e.g. ["writing","speaking"]
+  teachingStyleKeywords  String[]         // e.g. ["structured","patient"]
+
+  sessionPrice           Int              // per 30-minute session (smallest currency unit)
+  isAcceptingStudents    Boolean          @default(true)
+
+  totalSessionsCompleted Int              @default(0)
+  totalEarnings          Int              @default(0)
+  platformCommission     Int              @default(0)
+  netEarnings            Int              @default(0)
+  averageRating          Float            @default(0)
+  totalReviews           Int              @default(0)
+
+  expertise              TutorExpertise[]
+  availability           TutorAvailability[]
+  bookings               Booking[]        @relation("TutorBookings")
+  payments               Payment[]        @relation("TutorPayments")
+  reviews                Review[]
+  sessionNotes           SessionNote[]
+  callSessions           CallSession[]    @relation("TutorCallSessions")
+}
+
+/// Specific topics that tutors specialize in.
+model TutorExpertise {
+  id          String       @id @default(uuid())
+  tutorId     String
+  tutor       TutorProfile @relation(fields: [tutorId], references: [id])
+
+  topicName   String
+  module      String       // writing/speaking/etc.
+  description String?
+
+  createdAt   DateTime     @default(now())
+}
+
+/// Weekly availability slots for tutors.
+model TutorAvailability {
+  id          String       @id @default(uuid())
+  tutorId     String
+  tutor       TutorProfile @relation(fields: [tutorId], references: [id])
+
+  dayOfWeek   Int          // 0=Sunday..6=Saturday
+  startTime   DateTime
+  endTime     DateTime
+  isActive    Boolean      @default(true)
+
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+/// 30-minute tutoring sessions.
+model Booking {
+  id                  String         @id @default(uuid())
+  learnerId           String
+  learner             LearnerProfile @relation("LearnerBookings", fields: [learnerId], references: [id])
+  tutorId             String
+  tutor               TutorProfile   @relation("TutorBookings", fields: [tutorId], references: [id])
+
+  scheduledStartTime  DateTime
+  scheduledEndTime    DateTime
+  focusModule         String
+  status              BookingStatus  @default(pending)
+  meetingUrl          String?
+  meetingExternalId   String?
+
+  cancelledAt         DateTime?
+  cancellationReason  String?
+
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  payments            Payment[]
+  reviews             Review[]
+  sessionNotes        SessionNote[]
+  callSessions        CallSession[]
+}
+
+/// Payment records (mocked gateways for now).
+model Payment {
+  id              String         @id @default(uuid())
+  bookingId       String
+  booking         Booking        @relation(fields: [bookingId], references: [id])
+
+  learnerId       String
+  learner         LearnerProfile @relation("LearnerPayments", fields: [learnerId], references: [id])
+
+  tutorId         String
+  tutor           TutorProfile   @relation("TutorPayments", fields: [tutorId], references: [id])
+
+  totalAmount     Int
+  platformFee     Int
+  tutorPayout     Int
+
+  paymentMethod   PaymentMethod
+  paymentStatus   PaymentStatus @default(pending)
+
+  externalTxId    String?
+  completedAt     DateTime?
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+/// Learner reviews of sessions.
+model Review {
+  id          String       @id @default(uuid())
+  bookingId   String
+  booking     Booking      @relation(fields: [bookingId], references: [id])
+
+  learnerId   String
+  learner     LearnerProfile @relation(fields: [learnerId], references: [id])
+
+  tutorId     String
+  tutor       TutorProfile @relation(fields: [tutorId], references: [id])
+
+  rating      Int
+  comment     String?
+  tutorResponse String?
+
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+/// Structured tutor feedback per session.
+model SessionNote {
+  id            String         @id @default(uuid())
+  bookingId     String
+  booking       Booking        @relation(fields: [bookingId], references: [id])
+
+  tutorId       String
+  tutor         TutorProfile   @relation(fields: [tutorId], references: [id])
+
+  learnerId     String
+  learner       LearnerProfile @relation(fields: [learnerId], references: [id])
+
+  summary       String?
+  strengths     String?
+  improvements  String?
+  homework      String?
+  nextFocus     String?
+
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+/// History of AI-based tutor matching.
+model AiMatchingHistory {
+  id                String         @id @default(uuid())
+  learnerId         String
+  learner           LearnerProfile @relation(fields: [learnerId], references: [id])
+
+  searchQuery       String?
+  searchFilters     Json?
+  recommendedTutors Json          // array of objects with tutor_id, match_score, etc.
+  selectedTutorId   String?
+  resultedInBooking Boolean       @default(false)
+
+  createdAt         DateTime      @default(now())
+}
+
+/// Notifications sent to users.
+model Notification {
+  id               String   @id @default(uuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id])
+
+  title            String
+  message          String
+  notificationType String
+  isRead           Boolean  @default(false)
+
+  createdAt        DateTime @default(now())
+  readAt           DateTime?
+}
+
+/// Actual video/voice call instances for a booking.
+model CallSession {
+  id          String         @id @default(uuid())
+  bookingId   String
+  booking     Booking        @relation(fields: [bookingId], references: [id])
+
+  tutorId     String
+  tutor       TutorProfile   @relation("TutorCallSessions", fields: [tutorId], references: [id])
+
+  learnerId   String
+  learner     LearnerProfile @relation("LearnerCallSessions", fields: [learnerId], references: [id])
+
+  provider    String
+  providerMeetingId String?
+  startTime   DateTime?
+  endTime     DateTime?
+  status      String         @default("scheduled") // scheduled/in_progress/completed/failed
+
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  transcripts CallTranscript[]
+  analyses    AiCallAnalysis[]
+}
+
+/// Transcripts of call sessions.
+model CallTranscript {
+  id              String       @id @default(uuid())
+  callSessionId   String
+  callSession     CallSession  @relation(fields: [callSessionId], references: [id])
+
+  transcriptText  String
+  language        String?
+  wordCount       Int?
+  rawPayload      Json?
+
+  createdAt       DateTime     @default(now())
+
+  analyses        AiCallAnalysis[]
+}
+
+/// AI-generated summaries and analysis of calls.
+model AiCallAnalysis {
+  id                String        @id @default(uuid())
+  callSessionId     String
+  callSession       CallSession   @relation(fields: [callSessionId], references: [id])
+
+  callTranscriptId  String
+  callTranscript    CallTranscript @relation(fields: [callTranscriptId], references: [id])
+
+  summaryText       String
+  learnerStrengths  String?
+  learnerWeaknesses String?
+  suggestedHomework String?
+  nextFocus         String?
+  cefrEstimate      String?
+  bandEstimate      Float?
+  aiMetadata        Json?
+
+  createdAt         DateTime      @default(now())
+}
